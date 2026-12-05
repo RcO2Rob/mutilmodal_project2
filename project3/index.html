@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Action Chunking and Reward-Guided Flow Matching</title>
+<style>
+:root { color-scheme: light; --ink:#17263b; --soft:#4b5d72; --line:#d7dee8; --accent:#175c58; }
+* { box-sizing: border-box; }
+body { margin:0; color:var(--ink); background:#ffffff; font:16px/1.55 system-ui,sans-serif; }
+main { width:min(100% - 40px, 860px); margin:0 auto; }
+main > header { padding:42px 0 0; }
+main > header + section { padding-top:12px; }
+section { padding:48px 0 34px; border-bottom:1px solid var(--line); }
+h1,h2,h3,h4 { line-height:1.15; font-weight:700; margin:0 0 0.6em; break-after:avoid; }
+h1 { font-size:clamp(32px, 5vw, 54px); letter-spacing:-.04em; max-width:18em; }
+h2 { font-size:clamp(24px, 3.5vw, 34px); letter-spacing:-.03em; }
+h3 { font-size:18px; margin-top:1.4em; }
+h4 { font-size:16px; margin-top:1.3em; }
+p { margin:.7em 0; }
+.eyebrow { color:var(--accent); font-size:.85em; font-weight:650; margin:0 0 1em; }
+a { color:#174da0; }
+figure { margin:1em 0; break-inside:avoid; }
+figure img { display:block; width:100%; height:auto; }
+figcaption,.note { color:var(--soft); font-size:.88em; }
+.side { display:grid; grid-template-columns:1fr .92fr; align-items:center; gap:20px; }
+.table-wrap { overflow-x:auto; margin:.65em 0; }
+table { width:100%; border-collapse:collapse; text-align:left; font-size:.91em; font-variant-numeric:tabular-nums; }
+th,td { padding:.45em .55em; border-bottom:1px solid var(--line); }
+th { color:var(--accent); font-weight:700; }
+th[scope=row] { color:var(--ink); }
+code { font-size:.87em; overflow-wrap:anywhere; }
+@media (max-width:620px) {
+  .side { display:block; }
+  section { padding:34px 0 22px; }
+  table { font-size:.85em; }
+}
+@page { size:letter; margin:0.63in 0.70in; }
+@media print {
+  body { font-size:10.5pt; line-height:1.4; }
+  main { width:100%; margin:0; }
+  main > header, main > header + section, section { border:0; padding:0; }
+  section + section, .page-start { break-before:page; }
+  .page-start > :first-child { margin-top:0; }
+  h1 { font-size:31pt; } h2 { font-size:22pt; }
+  h3 { font-size:13pt; }
+  h4 { font-size:11pt; }
+  figure { margin:9pt 0; }
+  figcaption,.note { font-size:9pt; }
+  .side { display:grid; gap:12pt; }
+  .mse-cases { width:82%; margin-inline:auto; }
+  .samples { width:86%; margin-inline:auto; }
+  .success-strip { width:76%; margin-inline:auto; }
+  .reward-cases { width:83%; margin-inline:auto; }
+  .table-wrap { overflow:visible; }
+  a { text-decoration:underline; }
+  .web-only { display:none; }
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+<p class="eyebrow">Multimodal Foundation Models · Project 3</p>
+<h1>Action Chunking and Reward-Guided Flow Matching</h1>
+</header>
+
+<section id="part-1" aria-labelledby="part-1-title">
+<h2 id="part-1-title">Part 1 · Action Chunking with Direct MSE Regression</h2>
+<h3>Task 1 · Prepare and inspect the demonstrations</h3>
+<p>PushT is a two-dimensional robot simulation. A round pusher must move a T-shaped block to a target position and angle. The five observation values describe the pusher's position, the T's position and the T's angle. Each action specifies a two-dimensional target for the pusher. Eight consecutive actions form one action chunk.</p>
+<div class="side">
+<div>
+<p>I used the PushT expert demonstrations provided by the Berkeley starter. I split complete episodes using seed 42 before extracting overlapping action windows. Each window stays within one episode so that its actions follow the recorded observation without crossing a simulator reset. I fit the observation and action normalizers using only the training split.</p>
+<div class="table-wrap">
+<table aria-label="Demonstration split">
+<thead><tr><th>Split</th><th>Episodes</th><th>Valid chunks</th></tr></thead>
+<tbody><tr><th scope="row">Train</th><td>164</td><td>19,571</td></tr><tr><th scope="row">Validation</th><td>42</td><td>4,637</td></tr></tbody>
+</table>
+</div>
+</div>
+<figure><img src="assets/demonstration.png" alt="Pusher trajectory and T poses in expert episode 0"><figcaption>Expert episode 0. The blue line tracks the pusher from the starting dot to the finishing cross. The figure marks the T's initial, final and target configurations.</figcaption></figure>
+</div>
+<p>One observation has shape <code>[5]</code> and one action chunk has shape <code>[8, 2]</code>. As a check on the data and action convention, I replayed actions from the 42 validation demonstrations using pose resets. The median peak overlap was 89.2% and the highest was 93.0%. The simulator counts a success when overlap exceeds 95%.</p>
+<p class="note">Simulator validation runs use reset seeds 0–9. The two shared test sets use 1000–1029 and 1200–1229. The reset seeds for collecting fine-tuning data are specified in Part 3.</p>
+
+<div class="page-start">
+<h3>Task 2 · Implement and train the MSE policy</h3>
+<p>A 5-to-16 MLP predicts eight target positions. It minimizes mean squared error between its predictions and normalized expert action coordinates. Squared-error regression favors the conditional mean. If experts sometimes take opposite routes around the T, averaging can place targets in a region rarely visited by either route.</p>
+<figure><img src="assets/mse_learning.png" alt="MSE training and validation losses and validation rollout scores"><figcaption>I trained the initial MSE model for 4,000 updates with three 128-unit ReLU layers, Adam at 3 × 10⁻⁴, batch size 128 and training seed 42. CPU optimization took 2.06 s, excluding evaluation. I selected step 3,500 using validation rollouts and saved the checkpoint with its normalizer.</figcaption></figure>
+<h3>Task 3 · Evaluate the learned behavior</h3>
+<p>I denormalize and clip the eight predicted actions, then execute them in order, stopping at termination or the 300-step time limit. An episode's score is its highest step reward. I report the mean and standard deviation across 30 shared resets, with success counted separately using <code>info["is_success"]</code>.</p>
+<p>The initial MSE scored <strong>0.227 ± 0.183</strong> with <strong>0/30 successes</strong> in <strong>0.90 s</strong> of rollout time. At width 128, extending training to 40,000 updates raised the best validation score from 0.371 to 0.491. Using width 256 and a sine/cosine angle representation together gave a validation score of 0.707 at step 40,000. On fresh resets 1200–1229, the revised model scored 0.701 ± 0.351 with 2/30 successes in 0.91 s.</p>
+<figure class="mse-cases"><img src="assets/mse_cases.png" alt="Initial MSE best and weakest rollouts and a successful revised MSE rollout"><figcaption>The initial policy partially aligned the T on reset 1004 and reached zero overlap on reset 1001. The revised policy succeeded on reset 1206. Blue marks the pusher path, gray the starting T, orange the pose at peak reward, and green the target. Zero-score paths run to the episode end.</figcaption></figure>
+<p>Small imitation errors can change where the pusher contacts the T and therefore the state seen at the next query.</p>
+</div>
+</section>
+
+<section id="part-2" aria-labelledby="part-2-title">
+<h2 id="part-2-title">Part 2 · Action Chunking with Conditional Flow Matching</h2>
+<h3>Task 1 · Construct conditional flow-matching examples</h3>
+<p>Given a normalized expert action chunk <em>A</em>, Gaussian noise <em>ε</em> and uniformly sampled time <em>τ</em>, I form <em>A<sub>τ</sub> = (1 − τ)ε + τA</em>. The network receives the observation, <em>A<sub>τ</sub></em> and <em>τ</em> (22 inputs) and predicts velocity <em>A − ε</em>. The tensor check recovered ε at time 0 and A at time 1. The velocity target had shape <code>[1, 8, 2]</code>.</p>
+<h3>Task 2 · Train the conditional velocity model</h3>
+<p>I minimize squared error between the predicted and target velocities using Part 1's demonstration split, normalizer and 4,000-update training budget. The loss curves track velocity error here and coordinate error in Part 1. I compare policy quality using the simulator scores.</p>
+<figure><img src="assets/flow_learning.png" alt="Flow Matching training and validation losses and validation rollout scores"><figcaption>The initial Flow Matching run used the same optimizer, width, batch size and training seed as Part 1. CPU optimization took 2.25 s, excluding evaluation. I selected the 3,000-update checkpoint on validation and used it as A in the first Part 3 experiment.</figcaption></figure>
+<h4>Learning rate and training budget</h4>
+<p>At width 128, extending training from 4,000 to 40,000 updates raised the best validation score from 0.328 to 0.404. A run that combined width 256 with sine/cosine angle encoding reached 0.807 at step 32,000. I selected that checkpoint on validation and used it as A in the second Part 3 experiment.</p>
+<p>I then compared three Adam learning rates at exactly 40,000 updates, using width 256, sine/cosine encoding, batch size 128 and training seeds 42 and 43. The table shows the mean validation scores on resets 0–9.</p>
+<div class="table-wrap">
+<table aria-label="Validation learning rate comparison at 40000 updates">
+<thead><tr><th>Learning rate</th><th>Mean validation peak reward</th></tr></thead>
+<tbody>
+<tr><th scope="row">1 × 10⁻⁴</th><td>0.487</td></tr>
+<tr><th scope="row">3 × 10⁻⁴</th><td>0.797</td></tr>
+<tr><th scope="row">1 × 10⁻³</th><td><strong>0.932</strong></td></tr>
+</tbody>
+</table>
+</div>
+<p>I used the validation winner, 1 × 10⁻³, for the supplementary Part 2 training-budget study. With validation checks every 2,000 updates within the 80,000-update budget, I selected step 36,000 for seed 42 and step 58,000 for seed 43. Part 3 uses the two earlier checkpoints trained at 3 × 10⁻⁴.</p>
+
+<div class="page-start">
+<h3>Task 3 · Generate action chunks and compare policies</h3>
+<p>At each query I draw fresh Gaussian noise, hold the observation fixed, and use 10 forward Euler steps to generate an action chunk. I denormalize and clip the result before execution. For reproducibility, the policy noise seed is <code>10000 + 2 × reset seed + repetition</code>, with repetition zero during evaluation.</p>
+<figure class="samples"><img src="assets/samples.png" alt="Three Flow Matching action chunks sampled from one observation"><figcaption>At reset 1000, the same observation gives three action chunks for three noise seeds. The orange crosses mark the common pusher start. The paths illustrate sample variability.</figcaption></figure>
+<div class="table-wrap">
+<table aria-label="Part 1 and Part 2 comparison on shared test resets">
+<thead><tr><th>Resets</th><th>Policy</th><th>Mean ± SD</th><th>Success</th><th>Rollout</th><th>Inference</th></tr></thead>
+<tbody>
+<tr><td>1000–1029</td><th scope="row">Initial MSE</th><td>0.227 ± 0.183</td><td>0/30</td><td>0.90 s</td><td>0.026 s</td></tr>
+<tr><td>1000–1029</td><th scope="row">Initial Flow</th><td>0.242 ± 0.215</td><td>0/30</td><td>1.18 s</td><td>0.232 s</td></tr>
+<tr><td>1200–1229</td><th scope="row">Initial MSE</th><td>0.288 ± 0.240</td><td>0/30</td><td>1.07 s</td><td>0.035 s</td></tr>
+<tr><td>1200–1229</td><th scope="row">Initial Flow</th><td>0.230 ± 0.179</td><td>0/30</td><td>1.17 s</td><td>0.235 s</td></tr>
+<tr><td>1200–1229</td><th scope="row">Revised MSE</th><td>0.701 ± 0.351</td><td>2/30</td><td>0.91 s</td><td>0.032 s</td></tr>
+<tr><td>1200–1229</td><th scope="row">Revised Flow</th><td>0.644 ± 0.304</td><td>1/30</td><td>1.21 s</td><td>0.309 s</td></tr>
+</tbody>
+</table>
+</div>
+<p>On the initial test set, Flow scored 0.015 higher on average and took about nine times as long for model inference. On reset 1004, MSE reached 0.539 while Flow reached 0.146. After revision, both policies produced successful rollouts on the fresh set. The revised MSE had the higher mean score and success count in that comparison.</p>
+</div>
+
+<div class="page-start">
+<h4>Task 3 continued · Training-budget test</h4>
+<p>At learning rate 1 × 10⁻³, I compared the exact 40,000- and 80,000-update checkpoints on the same 30 fresh resets (1700–1729) with matched sampling seeds. Both seeds improved, supporting the 80,000-update budget for this configuration.</p>
+<div class="table-wrap">
+<table aria-label="Flow Matching test results at fixed training endpoints">
+<thead><tr><th>Training seed</th><th>40,000 updates · score / successes</th><th>80,000 updates · score / successes</th></tr></thead>
+<tbody>
+<tr><th scope="row">42</th><td>0.820 ± 0.298 / 6 of 30</td><td>0.892 ± 0.224 / 8 of 30</td></tr>
+<tr><th scope="row">43</th><td>0.739 ± 0.364 / 4 of 30</td><td>0.911 ± 0.189 / 8 of 30</td></tr>
+</tbody>
+</table>
+</div>
+<p>On those resets, the validation-selected checkpoints at 36,000 and 58,000 updates scored 0.833 ± 0.261 with 5 successes and 0.875 ± 0.277 with 12 successes, respectively. The learning-rate sweep used the 40,000-update budget, and this budget comparison used the selected learning rate throughout.</p>
+<p class="note web-only"><a href="assets/followup/training_selection.json">Validation scores and per-reset records for the training-setting comparisons</a></p>
+<figure class="success-strip"><img src="assets/followup/success_frames.png" alt="Initial, middle and successful final poses in an earlier revised Flow Matching rollout"><figcaption>Successful rollout from the earlier revised Flow Matching policy at 3 × 10⁻⁴ on reset 1204. The simulator reported success at step 153. <span class="web-only"><a href="assets/followup/success.gif">Watch the replay</a> · <a href="assets/followup/results.json">Per-reset results</a>.</span></figcaption></figure>
+</div>
+</section>
+
+<section id="part-3" aria-labelledby="part-3-title">
+<h2 id="part-3-title">Part 3 · Reward-Guided Fine-Tuning as a Controlled Study</h2>
+<h3>Task 1 · Collect rollouts and obtain outcome feedback</h3>
+<p>I ran the same Part 3 protocol twice using two validation-selected Part 2 checkpoints, at 3,000 and 32,000 updates. Each checkpoint served as its experiment's frozen A and generated its own fixed dataset for both B and C. For each of 25 collection resets (2000–2024), I ran two episodes with different noise seeds, using eight-action chunks and 10 Euler steps. Each complete chunk inherits the highest overlap-based reward recorded in its episode.</p>
+<p>Each saved record contains the starting observation, the eight actually executed target positions, the episode ID and the reset and noise seeds. Incomplete final chunks are omitted from training. Their rewards still count toward the episode score.</p>
+<div class="table-wrap">
+<table aria-label="Rollout collection statistics">
+<thead><tr><th>Part 2 checkpoint (A)</th><th>Episodes</th><th>Env. steps</th><th>Complete chunks</th><th>Collection time</th><th>Score median [range]</th></tr></thead>
+<tbody>
+<tr><th scope="row">3,000 updates</th><td>50</td><td>15,000</td><td>1,850</td><td>1.88 s</td><td>0.181 [0, 0.919]</td></tr>
+<tr><th scope="row">32,000 updates</th><td>50</td><td>14,693</td><td>1,812</td><td>2.20 s</td><td>0.797 [0, 1.000]</td></tr>
+</tbody>
+</table>
+</div>
+<p>The first chunk of episode 0 from the 3,000-update A (reset 2000, policy-noise seed 14000) received the episode's score of <strong>0.288</strong>.</p>
+<p class="note"><code>o = [144.0, 280.0, 152.39, 385.35, 3.31]</code><br><code>A = [(118.98, 277.82), (117.25, 284.92), (109.05, 293.23), (88.87, 319.36), (91.04, 306.74), (94.73, 330.94), (75.36, 341.70), (73.33, 334.88)]</code></p>
+<h3>Task 2 · Fine-tune with positive reward-based weights</h3>
+<p>B and C start from separate copies of A and share its frozen normalizer. Both train on the same fixed collection and the same original demonstrations, with matched batch order and flow draws within each seed. Every update mixes 64 collected chunks and 64 demonstration chunks, with equal coefficients on the two losses. Both branches use fresh Adam optimizers and 300 updates at 1 × 10⁻⁴.</p>
+<p>B assigns weight one to all collected chunks. C computes <em>u = min(exp(2R), 5)</em> from episode score <em>R</em> and divides by the collection-wide mean of <em>u</em>. C multiplies each collected chunk's Flow Matching loss by this positive weight before averaging. The original demonstrations have equal weights in both branches.</p>
+
+<div class="page-start">
+<h3>Task 3 · Compare, analyze, and discuss</h3>
+<p>I evaluate the frozen base A and both fine-tuned branches on the same 30 resets within each experiment. Comparing C with B isolates the effect of reward weighting under the shared setup. Comparing C with A measures the combined effect of the new experience, extra training and weighting.</p>
+<div class="table-wrap">
+<table aria-label="A/B/C comparisons by frozen Part 2 checkpoint">
+<thead><tr><th>A updates / seed</th><th>A · Frozen</th><th>B · Equal</th><th>C · Weighted</th><th>C − B</th><th>C − A</th></tr></thead>
+<tbody>
+<tr><th scope="row">3,000 · 43</th><td>0.242 ± 0.215</td><td>0.217 ± 0.216</td><td>0.181 ± 0.208</td><td>−0.036</td><td>−0.061</td></tr>
+<tr><th scope="row">3,000 · 44</th><td>0.242 ± 0.215</td><td>0.235 ± 0.235</td><td>0.219 ± 0.189</td><td>−0.016</td><td>−0.023</td></tr>
+<tr><th scope="row">32,000 · 43</th><td>0.644 ± 0.304</td><td>0.679 ± 0.314</td><td>0.692 ± 0.307</td><td>+0.013</td><td>+0.048</td></tr>
+<tr><th scope="row">32,000 · 44</th><td>0.644 ± 0.304</td><td>0.730 ± 0.263</td><td>0.758 ± 0.259</td><td>+0.028</td><td>+0.114</td></tr>
+</tbody>
+</table>
+</div>
+<p class="note">Scores are mean ± episode standard deviation. The second number in each row label is the fine-tuning seed. With the 3,000-update A (resets 1000–1029), all conditions had 0/30 successes. With the 32,000-update A (resets 1200–1229), A succeeded once. B and C succeeded 4 and 0 times at seed 43, and 0 and 2 times at seed 44.</p>
+<figure><img src="assets/reward.png" alt="Collection scores and paired test-score differences for the 3,000-update base checkpoint"><figcaption>Left, scores collected by the 3,000-update A. Right, paired C − B test-score differences for the same experiment at fine-tuning seed 43.</figcaption></figure>
+<p>Collection costs appear under Task 1. B and C took 0.40/0.15 s and 0.39/0.15 s with the 3,000-update A (seeds 43 and 44). With the 32,000-update A, they took 0.54/0.20 s and 0.44/0.21 s. These short timings include optimizer setup.</p>
+<p>Reward weighting lowered mean scores for both seeds with the 3,000-update A and raised them for both seeds with the 32,000-update A. With the 32,000-update A, the change in success count depended on the seed.</p>
+</div>
+
+<div class="page-start">
+<h4>Task 3 continued · Rollout examples and limitations</h4>
+<figure class="reward-cases"><img src="assets/reward_cases.png" alt="A, B, and C rollouts from the experiment with the 3,000-update base"><figcaption>3,000-update base checkpoint, fine-tuning seed 43. The top and bottom rows show the largest gain and loss from weighting. The path colors follow the Part 1 rollout figure.</figcaption></figure>
+<p>On reset 1009, C reached 0.416 versus B's 0.346. On reset 1023, C reached no positive overlap while B reached 0.575. The largest regression exceeded the largest gain. These examples illustrate how the same training change can help on some starts and hurt on others.</p>
+<p>Every chunk inherits an episode's peak reward. A favorable initial pose can raise the reward, and an individual chunk can receive credit for progress made by other actions. Two noise samples per reset partly address starting-condition differences. Sampling uniformly over chunks gives longer episodes more examples. All episodes collected with the 3,000-update A reached the time limit and contributed the same number of chunks. The two experiments used different base checkpoints, collections and test reset sets. Within each experiment, the C − B comparison controls for those factors.</p>
+<p class="note web-only">Per-reset records are available for <a href="assets/mse_results.json">initial MSE</a>, <a href="assets/flow_results.json">initial Flow Matching</a>, <a href="assets/reward_results.json">initial A/B/C seed 43</a>, <a href="assets/reward_repeat_results.json">initial A/B/C seed 44</a> and the <a href="assets/followup/results.json">revised comparisons</a>.</p>
+<h4>Sources and implementation credit</h4>
+<p>The Berkeley starter provides the PushT downloader, Zarr loader, window indexing and feature normalizer. I added the episode-level split, the two policies, training and evaluation, collection and matched fine-tuning. I trained and evaluated on an Apple Silicon CPU with PyTorch 2.9.1 and gym-pusht 0.1.6. <a href="https://github.com/berkeleydeeprlcourse/homework_spring2026/tree/main/hw1">Berkeley starter</a> · <a href="https://arxiv.org/abs/2210.02747">Flow Matching</a> · <a href="https://proceedings.iclr.cc/paper_files/paper/2025/file/9690d4746230cfea3d067fca695ba648-Paper-Conference.pdf">Reward-weighted Flow Matching</a></p>
+</div>
+</section>
+</main>
+</body>
+</html>
