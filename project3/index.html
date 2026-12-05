@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Action Chunking and Reward-Guided Flow Matching</title>
-<link rel="canonical" href="https://rco2rob.github.io/mutilmodal_project2/project3/">
+<link rel="canonical" href="https://roucheng-ou-pusht-project-3.lifeplayer.chatgpt.site/">
 <style>
-:root { color-scheme: light; --ink:#17263b; --soft:#4b5d72; --line:#d7dee8; --accent:#175c58; }
+:root { color-scheme: light; --ink:#171717; --soft:#4b4b4b; --line:#d4d4d4; }
 * { box-sizing: border-box; }
 body { margin:0; color:var(--ink); background:#ffffff; font:16px/1.55 system-ui,sans-serif; }
 main { width:min(100% - 40px, 860px); margin:0 auto; }
@@ -14,13 +14,13 @@ main > header { padding:42px 0 0; }
 main > header + section { padding-top:12px; }
 section { padding:48px 0 34px; border-bottom:1px solid var(--line); }
 h1,h2,h3,h4 { line-height:1.15; font-weight:700; margin:0 0 0.6em; break-after:avoid; }
-h1 { font-size:clamp(32px, 5vw, 54px); letter-spacing:-.04em; max-width:18em; }
-h2 { font-size:clamp(24px, 3.5vw, 34px); letter-spacing:-.03em; }
+h1 { font-size:clamp(30px, 5vw, 46px); max-width:20em; }
+h2 { font-size:clamp(23px, 3.5vw, 32px); }
 h3 { font-size:18px; margin-top:1.4em; }
 h4 { font-size:16px; margin-top:1.3em; }
 p { margin:.7em 0; }
-.eyebrow { color:var(--accent); font-size:.85em; font-weight:650; margin:0 0 1em; }
-a { color:#174da0; }
+.eyebrow { color:var(--soft); font-size:.85em; margin:0 0 1em; }
+a { color:inherit; text-decoration:underline; }
 figure { margin:1em 0; break-inside:avoid; }
 figure img { display:block; width:100%; height:auto; }
 figcaption,.note { color:var(--soft); font-size:.88em; }
@@ -28,8 +28,8 @@ figcaption,.note { color:var(--soft); font-size:.88em; }
 .table-wrap { overflow-x:auto; margin:.65em 0; }
 table { width:100%; border-collapse:collapse; text-align:left; font-size:.91em; font-variant-numeric:tabular-nums; }
 th,td { padding:.45em .55em; border-bottom:1px solid var(--line); }
-th { color:var(--accent); font-weight:700; }
-th[scope=row] { color:var(--ink); }
+th { color:var(--ink); font-weight:650; }
+thead th { border-bottom-color:#949494; }
 code { font-size:.87em; overflow-wrap:anywhere; }
 @media (max-width:620px) {
   .side { display:block; }
